@@ -33,7 +33,8 @@ impl Bytes {
         match self {
             Self::Static(bytes) => bytes.into(),
             Self::Mapped(map) => {
-                let shared: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(map);
+                let shared: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> =
+                    std::sync::Arc::new(map);
                 shared.into()
             }
         }
