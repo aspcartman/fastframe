@@ -10,9 +10,14 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, oneshot, watch};
 
 mod logo;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "windows",
+    test
+))]
 mod mapping;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[path = "linux.rs"]
 mod platform;
 #[cfg(target_os = "macos")]
@@ -21,7 +26,12 @@ mod platform;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod platform;
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos",
+    target_os = "windows"
+)))]
 #[path = "unsupported.rs"]
 mod platform;
 mod worker;
@@ -225,17 +235,20 @@ impl Notification {
         self.category = Some(category.into());
         self
     }
-    /// Percentage for a Linux progress notification, clamped to 100.
+    /// Percentage for a Linux or FreeBSD progress notification, clamped to 100.
     pub fn progress(mut self, percent: u8) -> Self {
         self.progress = Some(percent.min(100));
         self
     }
-    /// Ask Linux to retain the banner until dismissed. Other platforms use their normal lifetime.
+    /// On Linux and FreeBSD, request a never-expiring notification that a
+    /// compliant server may keep visible until dismissed. Other platforms use
+    /// their normal lifetime.
     pub fn persistent(mut self, persistent: bool) -> Self {
         self.persistent = persistent;
         self
     }
-    /// Add a button. `default` labels the ordinary click on Linux; it is not a separate button elsewhere.
+    /// Add a button. `default` labels the ordinary click on Linux and FreeBSD;
+    /// it is not a separate button elsewhere.
     pub fn action(mut self, id: impl Into<String>, label: impl Into<String>) -> Self {
         self.actions.push((id.into(), label.into()));
         self
@@ -273,15 +286,46 @@ pub enum Event {
     /// Accepted by the OS, which may suppress presentation because of Focus or preferences.
     Shown,
     /// The user clicked the notification.
-    Activated,
+    Activated {
+        /// The xdg-activation token the notification server sent with the
+        /// click, for the window the app raises in answer. GNOME keeps its
+        /// busy cursor until a window is activated with it. `None` on macOS,
+        /// Windows and servers that send none; see the README.
+        activation_token: Option<String>,
+    },
     /// The user clicked a named action.
-    Action(String),
+    Action {
+        /// The action's ID, as given to [`Notification::action`].
+        id: String,
+        /// As for [`Event::Activated`].
+        activation_token: Option<String>,
+    },
     /// The user dismissed it, or its native lifetime ended.
     Dismissed,
     /// The app withdrew it.
     Closed,
     /// Delivery or replacement failed.
     Failed(Error),
+}
+impl Event {
+    /// The click on Linux and Windows, whose servers name the ordinary click
+    /// `default` (or, on Windows, nothing).
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "windows",
+        test
+    ))]
+    pub(crate) fn clicked(action: String, activation_token: Option<String>) -> Self {
+        if action.is_empty() || action == "default" {
+            Self::Activated { activation_token }
+        } else {
+            Self::Action {
+                id: action,
+                activation_token,
+            }
+        }
+    }
 }
 
 /// Platform differences an app can use without platform conditionals.
@@ -320,7 +364,7 @@ impl Client {
     /// Supported presentation features. Linux desktops may ignore optional hints.
     pub fn capabilities(&self) -> Capabilities {
         Capabilities {
-            progress: cfg!(target_os = "linux"),
+            progress: cfg!(any(target_os = "linux", target_os = "freebsd")),
             persistent_keys: cfg!(any(target_os = "macos", target_os = "windows")),
         }
     }

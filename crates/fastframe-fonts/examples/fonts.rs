@@ -10,7 +10,6 @@ use fastframe_fonts::{FontSetup, LocalFont, Weight};
 struct Specimen {
     frames: usize,
     capture: Option<std::path::PathBuf>,
-    /// Where the screenshot callback drops the captured frame.
     shot: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
     face: String,
 }
@@ -79,10 +78,14 @@ impl eframe::App for Specimen {
         });
         if let Some(path) = &self.capture {
             if self.frames == 4 {
-                let slot = std::sync::Arc::clone(&self.shot);
-                ctx.request_screenshot(move |image| *slot.lock().unwrap() = Some(image));
+                let shot = std::sync::Arc::clone(&self.shot);
+                let repaint = ctx.clone();
+                ctx.request_screenshot(move |image| {
+                    *shot.lock().expect("screenshot slot") = Some(image);
+                    repaint.request_repaint();
+                });
             }
-            let image = self.shot.lock().unwrap().take();
+            let image = self.shot.lock().expect("screenshot slot").take();
             if let Some(image) = image {
                 let mut file = std::fs::File::create(path).expect("create screenshot");
                 write!(file, "P6\n{} {}\n255\n", image.width(), image.height())

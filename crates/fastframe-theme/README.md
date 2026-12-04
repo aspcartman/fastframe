@@ -101,10 +101,14 @@ if app.custom_themes.poll() { /* re-resolve the selected palette */ }
 
 ## Shared palettes
 
-`presets` embeds eight palettes in the sixteen base colours: Catppuccin,
-Catppuccin Latte, Nord, Ristretto, Rosé Pine, Rosé Pine Moon, Rosé Pine Dawn
-and Tokyo Night. With `presets: true` they are listed alongside the user's
-files; a user file with the same name overrides one.
+`presets` embeds twelve palettes in the sixteen base colours: Alucard, Catppuccin (Mocha),
+Catppuccin Frappe, Catppuccin Latte, Catppuccin Macchiato, Dracula, Nord, Ristretto,
+Rosé Pine, Rosé Pine Moon, Rosé Pine Dawn and Tokyo Night.
+Alucard uses the [official light palette](https://draculatheme.com/spec).
+Frappe and Macchiato use the [official Catppuccin palette](https://github.com/catppuccin/palette):
+base for the window, mantle for panels, surface0 through surface2 for
+surfaces, and blue for the accent. With `presets: true` they are listed
+alongside the user's files; a user file with the same name overrides one.
 
 With presets on, the catalogue also installs them into the app's themes
 directory (for example `~/.config/<app>/themes`) the first time it scans,

@@ -70,15 +70,23 @@ panel, say). `controls` draws in egui's foreground layer, over every panel.
 
 ## The details
 
-- **macOS drag.** AppKit starts a window drag only during the mouse-down
-  that began it, so `drag` sends `StartDrag` on the press, not once the
-  pointer moves. The second press of a double-click is not a drag:
-  the crate performs the system's setting (zoom or minimize, after the
-  frame), and Fill comes from AppKit's own drag.
-- **Windows buttons** are 36 points square, centred in the header's height,
-  5 points from the right edge, with Windows' caption feedback: a light wash
-  over Minimize and Maximize, red (232, 17, 35) under Close, dimmer while
-  pressed.
+- **macOS drag.** AppKit starts a window drag only from the mouse-down
+  that began it, so `drag` starts it on the press, not once the pointer
+  moves. egui handles the press after AppKit has moved on (with a Force Touch
+  trackpad, often to a pressure event), so a local event monitor keeps each
+  mouse-down, and the press uses it once: for its click count, and as the
+  event the drag starts from. `align_traffic_lights` names the root
+  viewport's window, so a press in one window never acts on another; a child
+  viewport's header reads the current event, as before.
+  The second press of a double-click is not a drag: the crate performs the
+  system's setting (zoom or minimize, after the frame), and Fill comes from
+  AppKit's own drag.
+- **Windows buttons** are 36 points wide and fill the header's height. On a
+  maximized window they reach the top and right edges, so a pointer pushed
+  along the top edge or into the corner lands on them, as on Windows' own
+  title bar; otherwise they start where the resize border ends, 5 points in.
+  They have Windows' square caption feedback: a light wash over Minimize and
+  Maximize, red (232, 17, 35) under Close, dimmer while pressed.
 - **Linux buttons** follow GNOME's `button-layout` (`appmenu:close` by
   default on GNOME; minimize, maximize and close elsewhere), 28 points round,
   14 points from the edges. The glyphs are the icon theme's
@@ -90,8 +98,15 @@ panel, say). `controls` draws in egui's foreground layer, over every panel.
   centres them on the header's centre line in their usual columns. AppKit
   puts them back for its own 28-point bar during layout passes, so call it
   every frame (it changes nothing when they are in place). The height is in
-  egui points and scales with zoom; their room, `TRAFFIC_LIGHTS_WIDTH` (84
-  AppKit points), does not.
+  egui points and scales with zoom; their room does not. The buttons keep
+  the spacing AppKit gives them (20 points apart before macOS 26, 23 from
+  it), and their room is measured from the zoom button's right edge once
+  they are aligned, with `TRAFFIC_LIGHTS_WIDTH` (84 AppKit points) until
+  then.
+  `align_traffic_lights_at(frame, ctx, header_height, left)` puts the close
+  button `left` AppKit points in instead of 16, for a header whose layout
+  starts further in; once the buttons are aligned, `footprint` measures
+  them where they are, so it includes the extra room.
 - **The double-click setting** is System Settings, Desktop & Dock,
   "Double-click a window's title bar to", read from `AppleActionOnDoubleClick`
   (Zoom is stored as `Maximize`), falling back to the older

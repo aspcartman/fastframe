@@ -142,9 +142,7 @@ mod tests {
     use super::*;
     use crate::{FontSetup, Monospace};
     fn static_bytes() -> Vec<u8> {
-        egui::FontDefinitions::default().font_data["Ubuntu-Light"]
-            .font
-            .as_ref()
+        (*egui::FontDefinitions::default().font_data["Ubuntu-Light"].font)
             .as_ref()
             .to_vec()
     }
@@ -245,10 +243,10 @@ mod tests {
         };
         let fallbacks = Box::leak(Box::new([fallback]));
         let setup = FontSetup::default();
-        let before = setup.definitions_with(fallbacks, None);
+        let before = setup.definitions_with(fallbacks, None, None);
         let after = setup
             .local_font(LocalFont::from_bytes(static_bytes(), 0).unwrap())
-            .definitions_with(fallbacks, None);
+            .definitions_with(fallbacks, None, None);
         assert_eq!(
             after.font_data["fallback-yi"].tweak,
             before.font_data["fallback-yi"].tweak

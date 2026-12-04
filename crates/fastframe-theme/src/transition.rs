@@ -24,9 +24,11 @@
 //! transition.paint(&ctx);
 //! ```
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Color32, Context, Id, LayerId, Mesh, Order, Pos2, Rect, TextureHandle, Vec2};
+use egui::{
+    Color32, ColorImage, Context, Id, LayerId, Mesh, Order, Pos2, Rect, TextureHandle, Vec2,
+};
 
 /// How long the old colours are held for a screenshot that may never come
 /// (a hidden window, or a renderer without screenshots), in seconds.
@@ -86,14 +88,15 @@ impl Reveal {
     }
 }
 
-/// Where the screenshot callback drops the picture this transition asked for.
-type Slot = Arc<std::sync::Mutex<Option<Arc<egui::ColorImage>>>>;
+/// Where the screenshot this transition asked for lands once the window
+/// has read its pixels.
+type Slot = Arc<Mutex<Option<Arc<ColorImage>>>>;
 
 #[derive(Default)]
 enum State {
     #[default]
     Idle,
-    /// A screenshot was asked for at this time.
+    /// A screenshot was asked for at this time, to land in `slot`.
     Capturing { since: f64, slot: Slot },
     /// The old colours are being revealed away since `start`.
     Revealing { picture: TextureHandle, start: f64 },
@@ -139,13 +142,12 @@ impl Transition {
         if matches!(self.state, State::Capturing { .. }) {
             return;
         }
-        // egui 0.37 hands the picture to a callback; park it in a slot `holding` polls.
         let slot = Slot::default();
-        let sink = Arc::clone(&slot);
+        let landing = Arc::clone(&slot);
+        let repaint = ctx.clone();
         ctx.request_screenshot(move |image| {
-            if let Ok(mut picture) = sink.lock() {
-                *picture = Some(image);
-            }
+            *landing.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+            repaint.request_repaint();
         });
         self.state = State::Capturing {
             since: ctx.input(|input| input.time),
@@ -159,10 +161,11 @@ impl Transition {
     /// after a short wait without it, this returns `false` and the app
     /// applies its new colours.
     pub fn holding(&mut self, ctx: &Context) -> bool {
-        let State::Capturing { since, ref slot } = self.state else {
+        let State::Capturing { since, slot } = &self.state else {
             return false;
         };
-        let picture = slot.lock().ok().and_then(|mut picture| picture.take());
+        let since = *since;
+        let picture = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
         let now = ctx.input(|input| input.time);
         if let Some(image) = picture {
             let picture = ctx.load_texture(
@@ -465,7 +468,7 @@ mod tests {
             transition.begin(ui.ctx());
             assert!(transition.holding(ui.ctx()), "hold the old colours");
         });
-        let callback = output.viewport_output[&egui::ViewportId::ROOT]
+        let screenshot = output.viewport_output[&egui::ViewportId::ROOT]
             .commands
             .iter()
             .find_map(|command| match command {
@@ -475,8 +478,8 @@ mod tests {
             .expect("a screenshot is asked for");
         assert!(transition.active());
 
-        // The integration completes the callback once the pixels are read.
-        callback.complete(Arc::new(egui::ColorImage::filled([4, 4], Color32::RED)));
+        // The window reads its pixels between frames.
+        screenshot.complete(Arc::new(egui::ColorImage::filled([4, 4], Color32::RED)));
         let mut held = None;
         let output = frame(&ctx, 0.05, vec![], |ui| {
             held = Some(transition.holding(ui.ctx()));

@@ -98,8 +98,11 @@ out and put back after the shown entries before it.
   stock GNOME). Inside Flatpak (`/.flatpak-info` or `FLATPAK_ID`) the item
   registers its unique bus name, since the sandbox does not let it own one.
   With `themed_icon`, the item also names the installed app icon, for hosts
-  that draw only named icons; turn it off when the tray icon is a glyph or
-  changes, or those hosts draw the app icon instead. Labels escape `_`,
+  that draw only named icons, and the folder holding its sharpest copy as
+  `IconThemePath`, for hosts such as Quickshell that read the file when
+  their theme lookup fails (a Flatpak sends the name alone); turn it off
+  when the tray icon is a glyph or changes, or those hosts draw the app
+  icon instead. Labels escape `_`,
   which DBusMenu would read as a shortcut marker. A left click is
   `Event::Toggle`.
 - **Windows**: tray-icon on its own thread with a message loop. A left click
@@ -151,20 +154,25 @@ clicks.
 
 tray-icon's menus (muda) report clicks through one process-wide handler,
 which the tray installs when it makes its item (Windows: `Tray::spawn`;
-macOS: the first `Tray::attach`). muda keeps the first handler it is given
-and silently ignores later ones. An app that builds its own muda menus, such
-as a macOS menu bar, must install its handler before the tray makes its
-item, or its menu does nothing (ZapFast #215), and hand each event to the
-tray first:
+macOS: the first `Tray::attach`). Since muda 0.22 (tray-icon 0.27) the last
+handler set replaces the one before. The tray keeps the handler it finds and
+passes it every event that is not the tray's, so an app that builds its own
+muda menus, such as a macOS menu bar, can install its handler before the
+tray makes its item. One installed after replaces the tray's, so it must
+hand each event to the tray first, or the tray's menu does nothing
+(ZapFast #215). Handing it over first works in either order:
 
 ```rust
-MenuEvent::set_event_handler(Some(|event: MenuEvent| {
+MenuEvent::set_event_handler(Some(Arc::new(|event: MenuEvent| {
     if fastframe_tray::claim_menu_event(&event.id.0) {
         return;
     }
     // The app's own ids.
-}));
+})));
 ```
+
+The app must build its menus with the muda tray-icon uses (0.22): muda
+sends events only to the handler of its own version.
 
 The tray's muda ids carry a `fastframe-tray:` prefix, so they never collide
 with the app's.

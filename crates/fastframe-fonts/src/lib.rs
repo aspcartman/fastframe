@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use egui::epaint::text::VariationCoords;
 use egui::{FontData, FontDefinitions, FontFamily, FontId};
+use skrifa::MetadataProvider as _;
 
 mod local;
 pub use local::{FontError, LocalFont, MAX_FONT_BYTES};
@@ -49,6 +50,10 @@ pub const INTER: &[u8] = include_bytes!("../fonts/InterVariable.ttf");
 /// under, whichever face that is. The keys and family names keep Inter's
 /// name so apps that name them keep working.
 pub const INTER_REGULAR: &str = "inter";
+
+/// The font data key [`Monospace::System`] registers the platform's
+/// monospace face under.
+pub const SYSTEM_MONOSPACE: &str = "fastframe-monospace";
 
 /// Which face draws the interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,6 +140,13 @@ pub enum Monospace {
     /// The interface face at regular weight: with Inter, whose figures are
     /// tabular, readings keep their width without a second face (Solco).
     Inter,
+    /// The face the platform draws fixed-pitch text with: the user's
+    /// fixed-pitch font on macOS (Menlo, unless they chose another), Cascadia
+    /// Mono on Windows 11 or else Consolas, and on Linux fontconfig's
+    /// `monospace` (the terminal font a desktop such as Omarchy sets).
+    /// Registered under [`SYSTEM_MONOSPACE`] ahead of egui's. Found once per
+    /// process; when it cannot be found or read, egui's own draws instead.
+    System,
     /// A face of the app's own, registered under `name`, ahead of egui's.
     Font {
         /// The font data key.
@@ -239,15 +251,20 @@ impl FontSetup {
             #[cfg(feature = "inter")]
             Primary::Inter => None,
         };
-        self.definitions_with(fallbacks, interface)
+        let monospace = match self.monospace {
+            Monospace::System => system::monospace(),
+            Monospace::EguiDefault | Monospace::Inter | Monospace::Font { .. } => None,
+        };
+        self.definitions_with(fallbacks, interface, monospace)
     }
 
     /// [`Self::definitions`] with the system fallbacks and the platform's
-    /// interface face given, for tests.
+    /// interface and monospace faces given, for tests.
     fn definitions_with(
         &self,
         fallbacks: &'static [system::Fallback],
         interface: Option<&'static system::Interface>,
+        system_monospace: Option<&'static system::Interface>,
     ) -> FontDefinitions {
         let mut fonts = FontDefinitions::default();
         let face = |weight: Weight| primary_face(interface, weight).map(Arc::new);
@@ -272,6 +289,13 @@ impl FontSetup {
         let monospace_primary = match &self.monospace {
             Monospace::EguiDefault => None,
             Monospace::Inter => has_primary.then(|| INTER_REGULAR.to_owned()),
+            Monospace::System => system_monospace.map(|face| {
+                let data = system_face(face, Weight::Regular);
+                fonts
+                    .font_data
+                    .insert(SYSTEM_MONOSPACE.to_owned(), Arc::new(data));
+                SYSTEM_MONOSPACE.to_owned()
+            }),
             Monospace::Font { name, data } => {
                 fonts.font_data.insert(name.clone(), data.clone());
                 Some(name.clone())
@@ -323,6 +347,21 @@ impl FontSetup {
             data.index = fallback.index;
             data.tweak.scale = fallback.scale;
             data.tweak.y_offset_factor = fallback.y_offset_factor + realign;
+            // A variable CJK face can default to Thin (100). Installed
+            // fallbacks are selected as regular faces, so draw them at 400.
+            if let Ok(font) = skrifa::FontRef::from_index(fallback.bytes, fallback.index)
+                && let Some(axis) = font
+                    .axes()
+                    .iter()
+                    .find(|axis| axis.tag().to_be_bytes() == *b"wght")
+            {
+                data.tweak.coords = VariationCoords::new([(
+                    b"wght",
+                    Weight::Regular
+                        .value()
+                        .clamp(axis.min_value(), axis.max_value()),
+                )]);
+            }
             fonts
                 .font_data
                 .insert(fallback.name.clone(), Arc::new(data));
@@ -363,15 +402,19 @@ impl FontSetup {
 /// The interface face at `weight`: the platform's when one was found, else
 /// Inter (with the `inter` feature), else none.
 fn primary_face(interface: Option<&system::Interface>, weight: Weight) -> Option<FontData> {
-    if let Some(interface) = interface {
-        let face = interface.face(weight);
-        let mut data = FontData::from_static(face.bytes);
-        data.index = face.index;
-        data.tweak.coords =
-            VariationCoords::new(face.coords.iter().map(|(tag, value)| (tag, *value)));
-        return Some(data);
+    match interface {
+        Some(interface) => Some(system_face(interface, weight)),
+        None => inter_face(weight),
     }
-    inter_face(weight)
+}
+
+/// A system face at `weight`, with its variation coordinates.
+fn system_face(found: &system::Interface, weight: Weight) -> FontData {
+    let face = found.face(weight);
+    let mut data = FontData::from_static(face.bytes);
+    data.index = face.index;
+    data.tweak.coords = VariationCoords::new(face.coords.iter().map(|(tag, value)| (tag, *value)));
+    data
 }
 
 #[cfg(feature = "inter")]
@@ -406,10 +449,45 @@ mod system_primary_tests {
     }
 
     #[test]
+    fn the_system_monospace_face_leads_the_monospace_family() {
+        let emoji = stand_in().face(Weight::Regular).bytes;
+        let fonts = FontSetup::default()
+            .monospace(Monospace::System)
+            .companion("emoji", Arc::new(FontData::from_static(emoji)))
+            .definitions_with(&[], None, Some(stand_in()));
+        assert_eq!(
+            fonts.families[&FontFamily::Monospace][..2],
+            [SYSTEM_MONOSPACE, "emoji"]
+        );
+        assert!(fonts.font_data.contains_key(SYSTEM_MONOSPACE));
+        assert!(
+            !fonts.families[&FontFamily::Proportional].contains(&SYSTEM_MONOSPACE.to_owned()),
+            "the interface families are untouched"
+        );
+    }
+
+    /// Without a face found, egui's own monospace draws, not the interface
+    /// face.
+    #[test]
+    fn without_a_system_monospace_face_eguis_stays() {
+        let egui = FontSetup::default()
+            .system_fallbacks(false)
+            .definitions_with(&[], None, None);
+        let fonts = FontSetup::default()
+            .monospace(Monospace::System)
+            .definitions_with(&[], None, None);
+        assert_eq!(
+            fonts.families[&FontFamily::Monospace],
+            egui.families[&FontFamily::Monospace]
+        );
+        assert!(!fonts.font_data.contains_key(SYSTEM_MONOSPACE));
+    }
+
+    #[test]
     fn the_system_face_leads_every_family_at_its_weight() {
         let fonts = FontSetup::default()
             .primary(Primary::System)
-            .definitions_with(&[], Some(stand_in()));
+            .definitions_with(&[], Some(stand_in()), None);
         assert_eq!(fonts.families[&FontFamily::Proportional][0], INTER_REGULAR);
         for weight in Weight::ALL {
             let data = &fonts.font_data[weight.name()];
@@ -429,11 +507,65 @@ mod system_primary_tests {
     fn fallbacks_move_onto_the_system_faces_baseline() {
         let fallbacks = system::tests_support::tall_yi_fallback();
         let interface = stand_in();
-        let fonts = FontSetup::default().definitions_with(fallbacks, Some(interface));
+        let fonts = FontSetup::default().definitions_with(fallbacks, Some(interface), None);
         let shift = fonts.font_data[&fallbacks[0].name].tweak.y_offset_factor
             - fallbacks[0].y_offset_factor;
         // The stand-in is Inter, so its baseline is Inter's.
         assert!(shift.abs() < 1e-4, "{shift}");
+    }
+
+    /// How epaint lays out `text` with `fallbacks`: each glyph's character,
+    /// position, advance and drawn size.
+    fn laid_out(
+        fallbacks: &'static [system::Fallback],
+        text: &str,
+    ) -> Vec<(char, f32, f32, egui::Vec2)> {
+        let definitions = FontSetup::default().definitions_with(fallbacks, None, None);
+        let mut fonts = egui::epaint::text::Fonts::new(Default::default(), definitions);
+        let galley = fonts.with_pixels_per_point(1.0).layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(14.0),
+            egui::Color32::WHITE,
+        );
+        galley
+            .rows
+            .iter()
+            .flat_map(|row| row.glyphs.iter())
+            .map(|glyph| {
+                (
+                    glyph.chr,
+                    glyph.pos.x,
+                    glyph.advance_width,
+                    glyph.uv_rect.size,
+                )
+            })
+            .collect()
+    }
+
+    /// ZapFast #1264: a face chosen for another script that maps Bengali
+    /// without its shaping drew the message ahead of the Bengali face, so
+    /// its conjuncts fell apart. Registered in coverage order, every
+    /// Bengali glyph comes from the Bengali face, shaped.
+    #[test]
+    fn bengali_is_shaped_by_the_bengali_face() {
+        let text = "ম্যানেজার চেঞ্জ হবে কবে";
+        let alone = laid_out(system::tests_support::bengali_fallback(), text);
+        assert_eq!(
+            laid_out(system::tests_support::bengali_fallbacks(true), text),
+            alone
+        );
+        assert_ne!(
+            laid_out(system::tests_support::bengali_fallbacks(false), text),
+            alone,
+            "the face without Bengali shaping draws it when registered first"
+        );
+        // The Bengali face joins ম্য into a consonant and a ya-phala: a
+        // character with nothing of its own to draw.
+        let joined = alone
+            .iter()
+            .filter(|(chr, _, advance, _)| *chr != ' ' && *advance == 0.0)
+            .count();
+        assert!(joined > 0, "{alone:?}");
     }
 
     #[test]
@@ -443,7 +575,7 @@ mod system_primary_tests {
         }
         let fonts = FontSetup::default()
             .monospace(Monospace::Inter)
-            .definitions_with(&[], None);
+            .definitions_with(&[], None, None);
         assert!(!fonts.font_data.contains_key(INTER_REGULAR));
         for weight in Weight::ALL {
             assert!(fonts.families.contains_key(&weight.family()), "{weight:?}");
@@ -544,6 +676,86 @@ mod tests {
     }
 
     #[test]
+    fn variable_fallbacks_use_regular_instead_of_the_fonts_thin_default() {
+        let bytes = include_bytes!("../tests/fixtures/cjk/CjkVariableTest.otf");
+        let font = skrifa::FontRef::new(bytes).expect("CJK fixture");
+        let axis = font
+            .axes()
+            .iter()
+            .find(|axis| axis.tag().to_be_bytes() == *b"wght")
+            .expect("weight axis");
+        assert_eq!(axis.default_value(), 100.0);
+        let fallbacks = Box::leak(Box::new([system::Fallback {
+            name: "fallback-han".into(),
+            bytes,
+            index: 0,
+            scale: 1.0,
+            y_offset_factor: 0.05,
+        }]));
+        let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+        assert_eq!(
+            fonts.font_data["fallback-han"].tweak.coords,
+            VariationCoords::new([(b"wght", 400.0)])
+        );
+        for family in fonts.families.values() {
+            assert_eq!(family.last().map(String::as_str), Some("fallback-han"));
+        }
+    }
+
+    #[test]
+    fn variable_fallbacks_clamp_regular_to_the_supported_weight_range() {
+        let fallbacks = Box::leak(Box::new([system::Fallback {
+            name: "fallback-han".into(),
+            bytes: include_bytes!("../tests/fixtures/cjk/CjkMediumToBlackTest.otf"),
+            index: 0,
+            scale: 1.0,
+            y_offset_factor: 0.05,
+        }]));
+        let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+        assert_eq!(
+            fonts.font_data["fallback-han"].tweak.coords,
+            VariationCoords::new([(b"wght", 500.0)])
+        );
+    }
+
+    #[test]
+    fn variable_fallbacks_read_the_selected_collection_face() {
+        let bytes = include_bytes!("../tests/fixtures/cjk/CjkCollectionTest.ttc");
+        for (index, expected) in [
+            (0, VariationCoords::default()),
+            (1, VariationCoords::new([(b"wght", 400.0)])),
+        ] {
+            let fallbacks = Box::leak(Box::new([system::Fallback {
+                name: "fallback-han".into(),
+                bytes,
+                index,
+                scale: 1.0,
+                y_offset_factor: 0.05,
+            }]));
+            let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+            let data = &fonts.font_data["fallback-han"];
+            assert_eq!(data.index, index);
+            assert_eq!(data.tweak.coords, expected, "face {index}");
+        }
+    }
+
+    #[test]
+    fn static_fallbacks_keep_their_original_coordinates() {
+        let fallbacks = Box::leak(Box::new([system::Fallback {
+            name: "fallback-yi".into(),
+            bytes: include_bytes!("../tests/fixtures/yi/YiTest.ttf"),
+            index: 0,
+            scale: 1.0,
+            y_offset_factor: 0.05,
+        }]));
+        let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+        assert_eq!(
+            fonts.font_data["fallback-yi"].tweak.coords,
+            VariationCoords::default()
+        );
+    }
+
+    #[test]
     fn system_fallbacks_come_last_with_their_adjustments() {
         let fallbacks: &'static [system::Fallback] = Box::leak(Box::new([system::Fallback {
             name: "fallback-arabic".into(),
@@ -552,7 +764,7 @@ mod tests {
             scale: 1.1,
             y_offset_factor: 0.05,
         }]));
-        let fonts = FontSetup::default().definitions_with(fallbacks, None);
+        let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
         for names in fonts.families.values() {
             assert_eq!(names.last().map(String::as_str), Some("fallback-arabic"));
         }
@@ -594,7 +806,7 @@ mod tests {
         for pixels_per_point in [1.0, 1.5, 2.0] {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(pixels_per_point);
-            let mut fonts = FontSetup::default().definitions_with(yi, None);
+            let mut fonts = FontSetup::default().definitions_with(yi, None, None);
             let mut raw = (*fonts.font_data[&yi[0].name]).clone();
             raw.tweak.y_offset_factor = 0.0;
             fonts.font_data.insert("raw".into(), Arc::new(raw));

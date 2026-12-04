@@ -1,18 +1,26 @@
 //! Scrolling for egui apps that feels like the platform's.
 //!
-//! egui scrolls 40 points per wheel notch, about a third of what other apps
-//! scroll, and on Linux a touchpad's deltas reach it one to one, with no
-//! momentum: scrolling there feels slow next to macOS, where the system adds
-//! acceleration and momentum before egui sees a delta. [`Scrolling`] makes up
-//! for both, once per frame, before the app lays anything out:
+//! egui scrolls 40 points per wheel notch, a third of what Chrome scrolls
+//! on Linux, and on Linux a touchpad stops dead when the fingers lift:
+//! scrolling there feels slow next to macOS, where the system adds momentum
+//! before egui sees a delta. [`Scrolling`] makes up for both, once per frame,
+//! before the app lays anything out:
 //!
-//! - a wheel notch scrolls [`WHEEL_STEP`] points, unless the app set its own
-//!   step;
-//! - on Linux, touchpad gestures go [`TOUCHPAD_SCALE`] times further and
-//!   glide on after the fingers lift, slowing down, as on macOS;
+//! - a wheel notch scrolls as far as it does in Chrome: [`WHEEL_STEP`]
+//!   points, and on Windows the lines a notch scrolls in the system's mouse
+//!   settings, unless the app set its own step;
+//! - on Linux, touchpad gestures glide on after the fingers lift, slowing
+//!   down, as on macOS. egui-winit already scrolls them as far as GTK does,
+//!   so by default they are not scaled again ([`TOUCHPAD_SCALE`]); the
+//!   [`TOUCHPAD_SCALE_ENV`] variable or [`Scrolling::set_touchpad_scale`]
+//!   picks another factor, for a touchpad or a system scroll speed the
+//!   default does not suit;
 //! - a touchpad gesture holds the axis it started on, so a vertical swipe
 //!   does not drift sideways, and a modifier that turns the wheel sideways
 //!   (Shift by default) turns the gesture and its glide with it.
+//!
+//! [`autoscroll`] adds Chromium's middle-click autoscroll on Windows, and on
+//! Linux when the user chooses it.
 //!
 //! ```no_run
 //! # struct App { scrolling: fastframe_scroll::Scrolling }
@@ -29,13 +37,70 @@
 
 use egui::{Context, Event, MouseWheelUnit, TouchPhase, Vec2};
 
-/// Points a wheel notch scrolls, about what browsers and native lists scroll
-/// per notch. egui's own default is 40.
-pub const WHEEL_STEP: f32 = 120.0;
+pub mod autoscroll;
 
-/// How much further a Linux touchpad gesture scrolls than its deltas say, to
-/// match a macOS touchpad.
-pub const TOUCHPAD_SCALE: f32 = 1.8;
+/// Points a wheel notch scrolls, as far as Chrome scrolls CSS pixels per
+/// notch: 120 on Linux (X11 and Wayland), 40 per line macOS reports (the
+/// system accelerates the lines, and egui's own default is the same 40), and
+/// 100 on Windows, for the system's default of three lines a notch
+/// ([`windows_step`] follows the setting).
+pub const WHEEL_STEP: f32 = if cfg!(target_os = "macos") {
+    40.0
+} else if cfg!(windows) {
+    100.0
+} else {
+    120.0
+};
+
+/// Points a wheel notch scrolls on Windows when a notch scrolls `lines`
+/// lines in the system's mouse settings: Chrome's 100/3 points a line.
+/// `None` (the setting could not be read) and "one screen at a time"
+/// (`u32::MAX`) give [`WHEEL_STEP`], as egui has no way to scroll a page per
+/// notch; zero lines, which scrolls nothing in other apps, gives zero.
+#[must_use]
+pub fn windows_step(lines: Option<u32>) -> f32 {
+    match lines {
+        Some(u32::MAX) | None => WHEEL_STEP,
+        Some(lines) => lines as f32 * 100.0 / 3.0,
+    }
+}
+
+/// The points a wheel notch scrolls on this platform, with the system's
+/// setting read once.
+fn platform_step() -> f32 {
+    #[cfg(windows)]
+    {
+        windows_step(windows::wheel_lines())
+    }
+    #[cfg(not(windows))]
+    {
+        WHEEL_STEP
+    }
+}
+
+#[cfg(windows)]
+mod windows;
+
+/// How much further a Linux touchpad gesture scrolls than egui's deltas say.
+///
+/// Wayland reports a touchpad's scrolling in surface pixels and leaves the
+/// speed to the toolkit. egui-winit scales those deltas as GTK 4 does, 2.5
+/// times (emilk/egui, carried in crmne/egui until a release has it), so they
+/// already scroll as far as the desktop's other apps and are taken as they
+/// come. This used to be 1.8, applied to the unscaled deltas: 72% of GTK's
+/// speed. An app on an egui-winit without that change scrolls a Wayland
+/// touchpad 1.8 times slower than it did.
+///
+/// On X11, winit reports touchpad scrolling in wheel lines, as the X driver
+/// counts them, so neither egui-winit nor this scale touches it: it follows
+/// the wheel step, and GTK treats it as wheel scrolling too.
+pub const TOUCHPAD_SCALE: f32 = 1.0;
+
+/// Environment variable that replaces [`TOUCHPAD_SCALE`] when it holds a
+/// positive number, such as `FASTFRAME_TOUCHPAD_SCALE=3`. Linux has no
+/// system-wide touchpad scroll speed that apps can read, so this is where a
+/// person matches an app's touchpad scrolling to their other apps.
+pub const TOUCHPAD_SCALE_ENV: &str = "FASTFRAME_TOUCHPAD_SCALE";
 
 /// A gesture that pauses this long, in seconds, has ended where the platform
 /// never says when the fingers lift (X11). Measured on the frame's input
@@ -67,6 +132,10 @@ enum Axis {
 /// `ScrollArea` picks the change up without knowing about it.
 #[derive(Debug)]
 pub struct Scrolling {
+    /// Points a wheel notch scrolls, unless the app set its own.
+    wheel_step: f32,
+    /// How much further a touchpad gesture goes than its deltas say.
+    touchpad_scale: f32,
     /// Whether Linux touchpad gestures get the scale and the glide.
     touchpad_help: bool,
     /// Whether the latest scroll input came in points, from a touchpad.
@@ -88,13 +157,18 @@ pub struct Scrolling {
 
 impl Default for Scrolling {
     fn default() -> Self {
-        Self::with_touchpad_help(cfg!(target_os = "linux"))
+        Self::with(
+            platform_step(),
+            cfg!(any(target_os = "linux", target_os = "freebsd")),
+        )
     }
 }
 
 impl Scrolling {
-    fn with_touchpad_help(touchpad_help: bool) -> Self {
+    fn with(wheel_step: f32, touchpad_help: bool) -> Self {
         Self {
+            wheel_step,
+            touchpad_scale: touchpad_scale_from(std::env::var(TOUCHPAD_SCALE_ENV).ok().as_deref()),
             touchpad_help,
             from_trackpad: false,
             history: egui::util::History::new(2..16, 0.1),
@@ -104,6 +178,20 @@ impl Scrolling {
             lift_announced: false,
             lock: None,
         }
+    }
+
+    /// Sets how much further a Linux touchpad gesture goes than its deltas
+    /// say, in place of [`TOUCHPAD_SCALE`] or [`TOUCHPAD_SCALE_ENV`]. A value
+    /// that is not a positive number is ignored.
+    pub fn set_touchpad_scale(&mut self, scale: f32) {
+        if scale.is_finite() && scale > 0.0 {
+            self.touchpad_scale = scale;
+        }
+    }
+
+    /// The factor Linux touchpad gestures are scaled by.
+    pub fn touchpad_scale(&self) -> f32 {
+        self.touchpad_scale
     }
 
     /// Whether the latest scroll input came from a touchpad (deltas in
@@ -140,7 +228,7 @@ impl Scrolling {
         // replaced.
         let default = egui::InputOptions::default().line_scroll_speed;
         if ctx.options(|options| options.input_options.line_scroll_speed) == default {
-            ctx.options_mut(|options| options.input_options.line_scroll_speed = WHEEL_STEP);
+            ctx.options_mut(|options| options.input_options.line_scroll_speed = self.wheel_step);
         }
 
         let options = ctx.options(|options| options.input_options);
@@ -154,11 +242,11 @@ impl Scrolling {
 
         let helped = self.touchpad_help && self.from_trackpad;
         if helped {
-            ctx.input_mut(|input| input.smooth_scroll_delta *= TOUCHPAD_SCALE);
+            ctx.input_mut(|input| input.smooth_scroll_delta *= self.touchpad_scale);
         }
         if helped && moved {
             self.glide = None;
-            self.travelled += wheel.delta * TOUCHPAD_SCALE;
+            self.travelled += wheel.delta * self.touchpad_scale;
             self.history.add(now, self.travelled);
             self.last_movement = Some(now);
             // Where nothing says when the fingers lift, the quiet-gap check
@@ -263,6 +351,15 @@ struct Wheel {
     announced: bool,
     /// The axis a modifier forces, as egui applies it to the smooth delta.
     forced: Option<Axis>,
+}
+
+/// The touchpad scale an environment value asks for, or [`TOUCHPAD_SCALE`]
+/// when it is missing or not a positive number.
+fn touchpad_scale_from(value: Option<&str>) -> f32 {
+    value
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or(TOUCHPAD_SCALE)
 }
 
 fn read_wheel(events: &[Event], options: &egui::InputOptions) -> Wheel {

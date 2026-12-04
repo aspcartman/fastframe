@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 keywords = ["egui", "eframe", "tray", "background", "desktop"]
 categories = ["gui"]
@@ -23,9 +22,9 @@ log.workspace = true
 # caught. Every app on the shell saves through it already.
 fastframe-file = { path = "../fastframe-file" }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# Reads `niri msg --json windows` to find this process's window. Already in
-# every app's tree.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+# Reads `niri msg --json windows` and `hyprctl clients -j` to find this
+# process's window. Already in every app's tree.
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -48,7 +47,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 # The interactive lifecycle regression creates a real tray and native windows.
 fastframe-tray = { path = "../fastframe-tray" }
 eframe = { workspace = true, features = ["default_fonts"] }
-# The niri parser's tests run on every platform.
+# The niri and Hyprland parsers' tests run on every platform.
 serde_json.workspace = true
 
 # The workspace's lints with `unsafe_code` lowered to `deny`, allowed only in

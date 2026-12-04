@@ -5,13 +5,12 @@ resolver = "3"
 members = ["crates/*", "tests/*"]
 
 [workspace.package]
-version = "0.17.2"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 authors = ["Carmine Paolino <carmine@paolino.me>"]
 repository = "https://github.com/crmne/fastframe"
-homepage = "https://github.com/crmne/fastframe"
 
 [workspace.dependencies]
 # Stock egui 0.38: rubber-band and kinetic scrolling live in egui itself.
@@ -34,16 +33,18 @@ eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "wa
 
 # The tray (fastframe-tray): the versions ZapFast and Spotifast build with.
 ksni = { version = "0.3", features = ["blocking"] }
-tray-icon = { version = "0.25", default-features = false }
+tray-icon = { version = "0.27", default-features = false }
 objc2 = "0.6"
+# The AppKit event monitor's handler (fastframe-titlebar).
+block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSGeometry", "NSObjCRuntime", "NSRunLoop", "NSString"] }
 # macOS window chrome (fastframe-titlebar): the version eframe itself uses.
 raw-window-handle = "0.6"
-# Win32 calls (fastframe-fonts, fastframe-tray, fastframe-update). arboard,
-# under egui-winit, already brings this version; each crate names the
+# Win32 calls (fastframe-fonts, fastframe-tray, fastframe-update). eframe
+# and egui-winit 0.37 already bring this version; each crate names the
 # features it calls.
-windows-sys = "0.60"
+windows-sys = "0.61"
 
 # Shared by several crates, at the versions every app already builds.
 directories = "6"

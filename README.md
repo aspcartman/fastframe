@@ -39,14 +39,14 @@ Run it with `cargo run -p fastframe-fonts --example fonts`, or append
 
 ## Start with fonts and text
 
-Requires **Rust 1.98+** and **egui 0.36.2**. fastframe is not on crates.io yet;
+Requires **Rust 1.98+** and **egui 0.37**. fastframe is not on crates.io yet;
 pin every fastframe crate to the same release tag:
 
 ```toml
 [dependencies]
-egui = "0.36.2"
-fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
-fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+egui = "0.38.0"
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 ```
 
 At startup, before the first frame:
@@ -69,8 +69,8 @@ apps replaced.
 | Crate | What it does |
 | --- | --- |
 | [`fastframe-text`](crates/fastframe-text) | Desktop font rendering settings, text scaling, and pixel snapping. |
-| [`fastframe-fonts`](crates/fastframe-fonts) | Inter, system or validated local interface fonts, with script and regional Han fallbacks. |
-| [`fastframe-emoji`](crates/fastframe-emoji) | Platform colour emoji, drawn off the UI thread, with a bundled fallback. |
+| [`fastframe-fonts`](crates/fastframe-fonts) | Inter, system or validated local interface fonts, with script and regional Han fallbacks; variable fallbacks use regular weight. |
+| [`fastframe-emoji`](crates/fastframe-emoji) | Platform colour emoji, drawn off the UI thread, with a bundled fallback and spelled-out flags. |
 | [`fastframe-icons`](crates/fastframe-icons) | Embedded SVG icon sets, persistent image loading, and shared Lucide icons. |
 | [`fastframe-theme`](crates/fastframe-theme) | Editable JSON palettes, system appearance, live Omarchy themes, and colour transitions. |
 | [`fastframe-i18n`](crates/fastframe-i18n) | Bundled gettext catalogs, plural forms, language detection, and translation tooling. |
@@ -81,7 +81,7 @@ apps replaced.
 | [`fastframe-shell`](crates/fastframe-shell) | Keep running without a window, reopen it, and restore its size, position, and zoom. |
 | [`fastframe-graphics`](crates/fastframe-graphics) | Choose Metal first on macOS with `wgpu`, fall back to available graphics, or explain why no window opens. |
 | [`fastframe-audio`](crates/fastframe-audio) | Maintained audio input and output, preallocated output conversion, guarded Linux real-time promotion, device changes, app and stream names in volume mixers, and rodio mixing. |
-| [`fastframe-scroll`](crates/fastframe-scroll) | Platform wheel steps, touchpad momentum, and axis locking. |
+| [`fastframe-scroll`](crates/fastframe-scroll) | Platform wheel steps, touchpad momentum, axis locking, a Linux touchpad scale apps or people can set, and middle-click autoscroll. |
 | [`fastframe-autostart`](crates/fastframe-autostart) | Start at login through each platform, including Flatpak and hidden startup. |
 | [`fastframe-instance`](crates/fastframe-instance) | One running copy per user, with a private channel for subsequent launches. |
 | [`fastframe-now-playing`](crates/fastframe-now-playing) | Desktop media controls, artwork, media keys, and playback commands. |
@@ -89,7 +89,7 @@ apps replaced.
 | [`fastframe-dirs`](crates/fastframe-dirs) | Platform config, state, and cache directories, including portable Windows installs. |
 | [`fastframe-file`](crates/fastframe-file) | Atomic file replacement and background writing, with private permissions when needed. |
 | [`fastframe-desktop`](crates/fastframe-desktop) | Desktop identity, portal settings, Flatpak entries, and macOS notification permission. |
-| [`fastframe-notifications`](crates/fastframe-notifications) | Native notifications with click actions, replacement, withdrawal, and permissions. |
+| [`fastframe-notifications`](crates/fastframe-notifications) | Native notifications with click actions (and their Linux activation tokens), replacement, withdrawal, and permissions. |
 | [`fastframe-update`](crates/fastframe-update) | Signed updates from GitHub or HTTPS feeds, package detection, rollback, and prerelease channels. |
 
 ## egui and winit forks
@@ -98,7 +98,8 @@ fastframe builds against published egui releases. Our apps also use maintained
 forks for fixes awaiting upstream releases. The
 [getting started guide](docs/_guide/getting-started.md#egui-and-winit-forks)
 has the matching revisions, the complete app-root patch block, and the status
-of each fix. The current egui patch stack is based on **0.36.2**.
+of each fix. The apps' egui patch stack is still based on **0.36.2**, which
+pairs with fastframe 0.17 and earlier.
 
 ## How the project grows
 
