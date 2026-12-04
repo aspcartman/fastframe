@@ -65,7 +65,7 @@ impl egui::Plugin for EmojiPlugin {
             return;
         }
         let mut lookup = |cluster: &str| {
-            texture(ctx, cluster).map(|ready| ready.map(|handle| (handle.id(), handle.size_vec2())))
+            texture(ctx, cluster).map(|ready| ready.map(|handle| (handle.id(), handle.resolution_vec2())))
         };
         self.colour(&mut output.shapes, &mut lookup);
         // egui took this frame's texture uploads before the hook ran;
@@ -749,7 +749,7 @@ mod tests {
         let ctx = context();
         let draw = |ui: &mut egui::Ui| {
             ui.label("under 👍🏽");
-            egui::Area::new(egui::Id::new("tip"))
+            egui::Area::new(egui::Id::unique("tip"))
                 .order(egui::Order::Tooltip)
                 .fixed_pos(Pos2::new(0.0, 0.0))
                 .show(ui.ctx(), |ui| {

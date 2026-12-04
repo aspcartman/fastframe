@@ -208,7 +208,7 @@ impl Transition {
         let progress = self.reveal.progress((elapsed / duration) as f32);
         let painter = ctx.layer_painter(LayerId::new(
             Order::Debug,
-            Id::new("fastframe-theme-transition"),
+            Id::unique("fastframe-theme-transition"),
         ));
         painter.add(self.reveal.mesh(screen, picture.id(), progress));
         ctx.request_repaint();
