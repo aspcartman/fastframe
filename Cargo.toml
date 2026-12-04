@@ -14,8 +14,8 @@ repository = "https://github.com/crmne/fastframe"
 homepage = "https://github.com/crmne/fastframe"
 
 [workspace.dependencies]
-# Stock egui 0.37: rubber-band and kinetic scrolling live in egui itself.
-egui = { version = "0.37.0", default-features = false }
+# Stock egui 0.38: rubber-band and kinetic scrolling live in egui itself.
+egui = { version = "0.38.0", default-features = false }
 # D-Bus for the desktop portal. Already in every app that talks to the
 # session bus; the tokio backend matches theirs, so no second executor.
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "tokio"] }
@@ -30,7 +30,7 @@ jiff = "0.2"
 # compile on macOS without a renderer, so this names wgpu (Metal on macOS, no
 # OpenGL). Apps that still want glow as a fallback turn on
 # fastframe-graphics/glow.
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11"] }
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "wayland", "x11"] }
 
 # The tray (fastframe-tray): the versions ZapFast and Spotifast build with.
 ksni = { version = "0.3", features = ["blocking"] }
