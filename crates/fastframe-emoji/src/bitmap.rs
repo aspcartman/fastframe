@@ -28,10 +28,14 @@ pub(crate) enum Bytes {
 }
 
 impl Bytes {
-    fn get(&self) -> &[u8] {
+    /// The bytes as one blob both skrifa and harfrust read, without a copy.
+    fn into_blob(self) -> harfrust::font::Blob {
         match self {
-            Self::Static(bytes) => bytes,
-            Self::Mapped(map) => map,
+            Self::Static(bytes) => bytes.into(),
+            Self::Mapped(map) => {
+                let shared: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(map);
+                shared.into()
+            }
         }
     }
 }
@@ -48,9 +52,9 @@ const SBIX_DROP: f32 = 0.125;
 
 /// A colour bitmap font, ready to shape and draw.
 pub(crate) struct BitmapFont {
-    bytes: Bytes,
+    bytes: harfrust::font::Blob,
     index: u32,
-    shaper: harfrust::ShaperData,
+    shaper: harfrust::Font,
     /// How far below their data the pictures are drawn, in ems.
     drop: f32,
     /// For the log.
@@ -60,7 +64,8 @@ pub(crate) struct BitmapFont {
 impl BitmapFont {
     /// Opens a face that has colour bitmaps for U+1F600, or says why not.
     pub(crate) fn new(bytes: Bytes, index: u32, name: String) -> Result<Self, &'static str> {
-        let font = FontRef::from_index(bytes.get(), index).map_err(|_| "not a font")?;
+        let bytes = bytes.into_blob();
+        let font = FontRef::from_index(&bytes, index).map_err(|_| "not a font")?;
         let strikes = BitmapStrikes::new(&font);
         if strikes.is_empty() {
             return Err("no bitmap strikes");
@@ -72,7 +77,7 @@ impl BitmapFont {
         if !colour {
             return Err("no colour bitmaps");
         }
-        let shaper = harfrust::ShaperData::new(&font);
+        let shaper = harfrust::Font::new(bytes.clone(), index).ok_or("harfrust cannot read it")?;
         let drop = if font.sbix().is_ok() { SBIX_DROP } else { 0.0 };
         Ok(Self {
             bytes,
@@ -84,19 +89,19 @@ impl BitmapFont {
     }
 
     fn font(&self) -> Option<FontRef<'_>> {
-        FontRef::from_index(self.bytes.get(), self.index).ok()
+        FontRef::from_index(&self.bytes, self.index).ok()
     }
 
     /// The glyphs `cluster` shapes to, with their pen positions and offsets
     /// in font units, when they form one picture: every glyph known, and
     /// exactly one that advances. Glyphs that do not advance are layers
     /// drawn with it (Apple draws a couple as a layer under a glyph).
-    fn shape(&self, font: &FontRef<'_>, cluster: &str) -> Option<Vec<Placed>> {
-        let shaper = self.shaper.shaper(font).build();
-        let mut buffer = harfrust::UnicodeBuffer::new();
-        buffer.push_str(cluster);
-        buffer.guess_segment_properties();
-        let shaped = shaper.shape(buffer, harfrust::ShapeOptions::new());
+    fn shape(&self, cluster: &str) -> Option<Vec<Placed>> {
+        let shaper = harfrust::ShaperFont::new(&self.shaper);
+        let mut shaped = harfrust::Buffer::new();
+        shaped.push_str(cluster);
+        shaped.guess_segment_properties();
+        harfrust::shape(&shaper, &mut shaped, harfrust::ShapeOptions::new()).ok()?;
         let mut placed = Vec::new();
         let mut pen = 0i32;
         let mut advancing = 0;
@@ -122,7 +127,7 @@ impl BitmapFont {
     /// the font does not join it into one.
     pub(crate) fn render(&self, cluster: &str, height: u32) -> Option<Picture> {
         let font = self.font()?;
-        let placed = self.shape(&font, cluster)?;
+        let placed = self.shape(cluster)?;
         let metrics = font.metrics(Size::unscaled(), LocationRef::default());
         let units = f32::from(metrics.units_per_em);
         let (ascent, descent) = (metrics.ascent / units, metrics.descent / units);
