@@ -34,7 +34,10 @@ ring = "0.17"
 # Parse and compare release and redirect URLs. Already in both apps through
 # reqwest, at the same version.
 url = "2.5"
-reqwest = { version = "0.13", default-features = false, features = ["blocking"], optional = true }
+# Held at 0.12, the version the fork's apps build: 0.13's rustls brings aws-lc
+# beside their ring, and rustls then picks no default provider. The
+# transport's code is the same on both.
+reqwest = { version = "0.12", default-features = false, features = ["blocking"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Wait on the running app's process handle, as both apps do today.
