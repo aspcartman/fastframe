@@ -1396,7 +1396,7 @@ impl MenuUi<'_> {
         let last = self.ui.ctx().read_response(id);
         let focused = self.ui.ctx().memory(|memory| memory.has_focus(id));
         let highlighted = self.lit(id, focused)
-            || (!self.build.state.keyboard && last.as_ref().is_some_and(Response::hovered));
+            || last.as_ref().is_some_and(|last| self.pointer_lights(last));
         let height = self.build.config.item_height(&theme, &*self.build.style);
         let radius = self.build.config.radius(&theme);
         let menu = theme.shape.metrics.menu;
@@ -1567,7 +1567,9 @@ impl MenuUi<'_> {
     /// row keeps the focus, so the screen reader stays in the menu rather
     /// than falling back to the window. A pointer resting on a row counts
     /// as much as a moving one, unless the keyboard drives the menu: then
-    /// only moving it takes the menu back.
+    /// only moving it takes the menu back. While it heads for the open
+    /// submenu the rows it crosses do nothing, so a diagonal way there
+    /// does not close it.
     fn track_pointer(&mut self, response: &Response, enabled: bool, submenu: bool) {
         // `run` hands the menu back to the pointer when it moves.
         if self.build.state.keyboard || self.ui.is_sizing_pass() {
@@ -1575,6 +1577,19 @@ impl MenuUi<'_> {
         }
         let state = &mut self.build.state;
         if response.hovered() {
+            // Where it heads is its direction over the last tenth of a
+            // second, so ask again soon, in case it rests here instead.
+            if state.path.get(self.depth).is_some_and(|open| *open != response.id)
+                && state.levels.get(self.depth + 1).is_some_and(|level| {
+                    level.rect.is_positive()
+                        && response
+                            .ctx
+                            .input(|input| input.pointer.is_moving_towards_rect(&level.rect))
+                })
+            {
+                response.ctx.request_repaint();
+                return;
+            }
             let before = state.path.len();
             state.path.truncate(self.depth);
             if submenu && enabled {
@@ -1594,6 +1609,18 @@ impl MenuUi<'_> {
             state.unlit = Some(response.id);
             response.ctx.request_repaint();
         }
+    }
+
+    /// Whether the pointer lights the row under it: not one it crosses on
+    /// its way to another row's open submenu.
+    fn pointer_lights(&self, response: &Response) -> bool {
+        let state = &self.build.state;
+        !state.keyboard
+            && response.hovered()
+            && state
+                .path
+                .get(self.depth)
+                .is_none_or(|open| *open == response.id)
     }
 
     /// Whether the row `id`, focused or not, shows the highlight its
@@ -1683,8 +1710,7 @@ impl MenuUi<'_> {
         let state = &self.build.state;
         let open = submenu && state.path.get(self.depth) == Some(&response.id);
         let lit = self.lit(response.id, response.has_focus());
-        let state = &self.build.state;
-        let highlighted = lit || open || (response.hovered() && enabled && !state.keyboard);
+        let highlighted = lit || open || (enabled && self.pointer_lights(&response));
 
         let name = item
             .accessible_name
@@ -4602,6 +4628,80 @@ mod tests {
         // A menu the keyboard drives waits for the pointer to move.
         let frames = resting_pointer_frames(true);
         assert!(frames.iter().all(|open| !open), "{frames:?}");
+    }
+
+    /// The pointer crosses the row below an open submenu's, with the
+    /// submenu to the right of the menu and, at the window's edge, to its
+    /// left: on its way there the submenu stays open, while going straight
+    /// down or stopping on the row closes it.
+    #[test]
+    fn a_submenu_stays_open_while_the_pointer_heads_for_it() {
+        for left in [false, true] {
+            for way in ["into", "down", "rest"] {
+                let name = format!("left {left}, {way}");
+                let ctx = egui::Context::default();
+                let id = Id::NULL.with("aimed menu");
+                let mut time = 0.0;
+                // The submenu row, the row below, and the submenu's last
+                // row while it is open.
+                let mut frame = |to: Option<Pos2>, open: bool| {
+                    time += 1.0 / 60.0;
+                    let input = egui::RawInput {
+                        time: Some(time),
+                        events: to.map(Event::PointerMoved).into_iter().collect(),
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                        ..Default::default()
+                    };
+                    let mut rows = (Rect::NOTHING, Rect::NOTHING, None);
+                    let mut output = ctx.run_ui(input, |ui| {
+                        let button = ui.add(crate::Button::new("Song"));
+                        if open {
+                            let x = if left { 790.0 } else { 100.0 };
+                            Menu::open_at(ui.ctx(), id, pos2(x, 100.0));
+                        }
+                        Menu::new().id(id).show_context(&button, |menu| {
+                            let add = menu.submenu("Add to playlist", |menu| {
+                                (0..8)
+                                    .map(|n| menu.item(format!("Playlist {n}")).rect)
+                                    .last()
+                                    .expect("eight rows")
+                            });
+                            rows = (add.response.rect, menu.item("Radio").rect, add.inner);
+                        });
+                    });
+                    output.textures_delta.clear();
+                    rows
+                };
+                frame(None, true);
+                let (row, below, _) = frame(None, false);
+                let start = row.center();
+                frame(Some(start), false);
+                let last = (0..20).map(|_| frame(None, false).2).last().flatten();
+                let target = last.unwrap_or_else(|| panic!("{name}: opens")).center();
+                assert_eq!(target.x < row.left(), left, "{name}: the side it is on");
+
+                let end = if way == "down" {
+                    below.center()
+                } else {
+                    target
+                };
+                let mut crossed = false;
+                for step in 1..=24 {
+                    let pos = start.lerp(end, step as f32 / 24.0);
+                    let open = frame(Some(pos), false).2.is_some();
+                    if below.contains(pos) {
+                        crossed = true;
+                        if way == "rest" {
+                            break;
+                        }
+                    }
+                    assert!(open || way == "down", "{name}: closed at {pos:?}");
+                }
+                assert!(crossed, "{name}: crosses the row below");
+                let open = (0..15).map(|_| frame(None, false).2).last().flatten();
+                assert_eq!(open.is_some(), way == "into", "{name}");
+            }
+        }
     }
 
     #[test]
