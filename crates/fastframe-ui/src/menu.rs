@@ -1577,6 +1577,9 @@ impl MenuUi<'_> {
         }
         let state = &mut self.build.state;
         if response.hovered() {
+            // FORK: our own fix. If merging upstream conflicts here, drop it
+            // (with `pointer_lights` and its test) and take upstream's version,
+            // https://github.com/crmne/fastframe/pull/103.
             // Where it heads is its direction over the last tenth of a
             // second, so ask again soon, in case it rests here instead.
             if state.path.get(self.depth).is_some_and(|open| *open != response.id)
