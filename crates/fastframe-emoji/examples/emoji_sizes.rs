@@ -134,11 +134,13 @@ fn apply(textures: &mut HashMap<TextureId, ColorImage>, delta: &egui::TexturesDe
                 let Some(target) = textures.get_mut(id) else {
                     continue;
                 };
-                for row in 0..image.resolution()[1] {
-                    for column in 0..image.resolution()[0] {
-                        let at = (y + row) * target.resolution()[0] + x + column;
+                let [width, height] = image.resolution();
+                let stride = target.width();
+                for row in 0..height {
+                    for column in 0..width {
+                        let at = (y + row) * stride + x + column;
                         if let Some(pixel) = target.pixels_mut().get_mut(at) {
-                            *pixel = image.pixels()[row * image.resolution()[0] + column];
+                            *pixel = image.pixels()[row * width + column];
                         }
                     }
                 }

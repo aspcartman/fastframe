@@ -8,8 +8,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["egui", "eframe", "opengl", "wgpu", "desktop"]
-categories = ["gui"]
+keywords = ["egui", "wgpu", "opengl", "metal", "renderer"]
+categories = ["gui", "rendering"]
 
 [features]
 ## Retry with eframe's glow renderer when wgpu cannot draw the window. Off by
